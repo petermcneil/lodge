@@ -16,7 +16,7 @@ namespace lodge {
          * errors, or nsym known-position erasures, (or e errors + f erasures with 2e + f <= nsym) are corrected.
          */
 
-        /** @return data followed by nsym parity bytes. @throws std::invalid_argument if data.size() + nsym > 255. */
+        /** @return data followed by nsym parity bytes. @throws std::invalid_argument if data.size() + nsym > 255 or nsym is not in 1..254. */
         std::vector<uint8_t> encode(const std::vector<uint8_t> &data, int nsym);
 
         /**

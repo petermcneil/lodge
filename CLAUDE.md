@@ -72,7 +72,7 @@ Consequences to remember:
 - Survives re-encoding at the **same resolution and frame rate** only (trimming the ends is fine). Measured limits: x264/x265 up to about CRF 28 from one copy, CRF 35 with ~3 copies, CRF 40 fails.
 - Robust output is encoded with `--crf` (default 18) instead of lossless.
 - Capacity is only ~100 bits/s before error correction (a 94-byte subtitle needs ~13 s of video).
-- The pattern key is a fixed default constant (`wm::params::key`, no CLI option): the watermark is invisible, not secret.
+- The pattern key defaults to a public constant (`wm::params::key`); library callers can override it but the CLI cannot. Either way the watermark is invisible, not secret.
 
 `tools/prototype/` holds the Python reference implementation (`watermark_proto.py`) and the parameter sweeps that justify these numbers, including the abandoned block-QIM approach (works but visibly blocky). Prototype and C++ are not bit-compatible (different pattern generators).
 

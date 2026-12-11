@@ -14,6 +14,6 @@ Findings (aerial clip, cell 4, alpha 2.0, ~40.8 dB PSNR): recovers through x264 
 with ~3 cycles; fails at CRF 40. See git history for the design discussion.
 
 Caveats when reading the sweeps: they are exploration scripts, not benchmarks. Each cell is scored on only a few
-hundred bits (64 frames x 64 bits), so differences of a few percent BER between settings are within sampling noise;
+hundred bits (64 frames = 4 segments x 64 bits = 256 bits), so differences of a few percent BER between settings are within sampling noise;
 re-run with more frames or other seeds before ranking close configurations. The pattern key is a fixed constant
 (not a secret). The numbers in the repo docs come from the end-to-end runs (`watermark_proto.py`, `scripts/test_robust.sh`).

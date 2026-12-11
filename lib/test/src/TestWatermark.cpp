@@ -189,6 +189,7 @@ TEST_CASE("unusable parameters are rejected up front", "[watermark]") {
         params p;
         p.strength = s;
         REQUIRE_THROWS_AS(embedder(payload, p), std::invalid_argument);
+        REQUIRE_THROWS_AS(decoder(p), std::invalid_argument);
     }
 }
 

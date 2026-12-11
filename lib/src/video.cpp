@@ -1,8 +1,12 @@
 #include <utility>
 #include <iostream>
 #include <functional>
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
 #include <fstream>
 #include <iterator>
+#include <unistd.h>
 #include "video.h"
 #include "encoder.h"
 
@@ -1266,6 +1270,34 @@ int video::init_read() {
     return 0;
 }
 
+namespace {
+    // Write a whole file. With `exclusive` the file is created atomically and the call fails with err == "exists"
+    // if something is already there (no check-then-open race); otherwise an existing file is truncated.
+    bool write_whole_file(const std::string &path, const uint8_t *data, size_t n, bool exclusive, std::string &err) {
+        const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC | (exclusive ? O_EXCL : O_TRUNC), 0644);
+        if (fd < 0) {
+            err = (exclusive && errno == EEXIST) ? "exists" : std::strerror(errno);
+            return false;
+        }
+        size_t off = 0;
+        while (off < n) {
+            const ssize_t w = ::write(fd, data + off, n - off);
+            if (w < 0) {
+                if (errno == EINTR) continue;
+                err = std::strerror(errno);
+                ::close(fd);
+                return false;
+            }
+            off += static_cast<size_t>(w);
+        }
+        if (::close(fd) != 0) {   // close can report a deferred write error
+            err = std::strerror(errno);
+            return false;
+        }
+        return true;
+    }
+}
+
 int video::read_subtitle_robust() {
     AVFormatContext *fmt = nullptr;
     AVCodecContext *dec_ctx = nullptr;
@@ -1391,29 +1423,29 @@ int video::read_subtitle_robust() {
     }
     std::string name(payload.begin() + 1, payload.begin() + 1 + payload[0]);
     boost::filesystem::path out_path;
-    if (this->subtitle_file != nullptr) {
+    const bool derived = (this->subtitle_file == nullptr);
+    if (!derived) {
         out_path = this->subtitle_file->get_path();
     } else {
         // never let the embedded name escape the video's directory
         out_path = this->input_file_path.parent_path() / boost::filesystem::path(name).filename();
-        if (boost::filesystem::exists(out_path)) {
+    }
+    std::string err;
+    const uint8_t *content = payload.data() + 1 + payload[0];
+    const size_t content_len = payload.size() - 1 - payload[0];
+    // a name taken from the video is never allowed to replace an existing file; an explicit -o is the user's choice
+    if (!write_whole_file(out_path.string(), content, content_len, derived, err)) {
+        if (derived && err == "exists") {
             spdlog::error("{} already exists and would be overwritten; pass -o to choose an output file",
                           out_path.string());
             return -5;
         }
-        this->subtitle_file = new subtitle(out_path, RW::WRITE);
-    }
-    std::ofstream out(out_path.string(), std::ios::binary | std::ios::trunc);
-    if (!out) {
-        spdlog::error("Cannot write {}", out_path.string());
+        spdlog::error("Cannot write {}: {}", out_path.string(), err);
         return -4;
     }
-    out.write(reinterpret_cast<const char *>(payload.data() + 1 + payload[0]),
-              static_cast<std::streamsize>(payload.size() - 1 - payload[0]));
-    out.close();   // flush, so a deferred write error is reported instead of silently losing data
-    if (out.fail()) {
-        spdlog::error("Failed while writing {}", out_path.string());
-        return -4;
+    if (derived) {
+        // the file now exists, so a read-mode object (which never truncates) can describe it to the caller
+        this->subtitle_file = new subtitle(out_path, RW::READ);
     }
     return 0;
 }

@@ -126,7 +126,11 @@ int main(int ac, char *av[]) {
                     cout << "\x1B[32mSuccessfully saved the subtitle file: " << vid->subtitle_file->get_path() << "\x1B[0m" << endl;
                     return EXIT_SUCCESS;
                 }
-                cout << "\n\x1B[91mFile: " << input << " does not contain a steg file" << "\x1B[0m" << endl;
+                if (ret == -2) {
+                    cout << "\n\x1B[91mFile: " << input << " does not contain a steg file" << "\x1B[0m" << endl;
+                } else {
+                    cout << "\x1B[91mFailed to extract a subtitle file from: " << input << "\x1B[0m" << endl;
+                }
                 return EXIT_FAILURE;
             }
 

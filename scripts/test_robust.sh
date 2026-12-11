@@ -16,6 +16,19 @@ LOOPS="${LOOPS:-5}"            # the bundled clips are shorter than one watermar
 command -v ffmpeg >/dev/null || { echo "ffmpeg CLI not found"; exit 2; }
 [ -x "$LDGE" ] || { echo "ldge not built at $LDGE (run: make build)"; exit 2; }
 
+# `make test-robust` does not rebuild (on Bazzite the build lives in the distrobox), so refuse to report on a binary
+# that is older than the code it is supposed to test. ALLOW_STALE=1 overrides.
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+if [ -z "${ALLOW_STALE:-}" ]; then
+    newer="$(find "$ROOT/lib" "$ROOT/app" "$ROOT/CMakeLists.txt" "$ROOT/conanfile.txt" -type f \
+        \( -name '*.cpp' -o -name '*.h' -o -name 'CMakeLists.txt' -o -name 'conanfile.txt' \) \
+        -newer "$LDGE" -print -quit 2>/dev/null)"
+    if [ -n "$newer" ]; then
+        echo "$LDGE is older than the sources (e.g. ${newer#$ROOT/}); rebuild first (make build), or set ALLOW_STALE=1"
+        exit 2
+    fi
+fi
+
 TMP="$(mktemp -d)"
 trap 'rm -rf -- "${TMP:?}"' EXIT
 fail=0
@@ -66,8 +79,12 @@ fi
 if ffmpeg -v error -y -i "$TMP/long.mp4" -c:v libx264 -crf 23 -an "$TMP/plain.mp4" 2>"$TMP/plain.ffmpeg.log"; then
     if "$LDGE" read -i "$TMP/plain.mp4" -o "$TMP/plain.srt" >"$TMP/plain.log" 2>&1; then
         echo "FAIL  unmarked video was reported as containing a subtitle"; fail=1
-    else
+    elif grep -q "does not contain a steg file" "$TMP/plain.log"; then
         echo "PASS  unmarked video is not detected"
+    else
+        # failing for some other reason (crash, unreadable file...) is not the behaviour being tested
+        echo "FAIL  unmarked video: ldge failed, but not with the expected 'no steg file' result ($(tail -1 "$TMP/plain.log" | cut -c1-120))"
+        fail=1
     fi
 else
     echo "FAIL  unmarked-video control (ffmpeg re-encode failed)"; fail=1

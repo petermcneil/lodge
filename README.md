@@ -76,8 +76,8 @@ Notes on `--robust`:
 - It only survives re-encoding **at the same resolution and frame rate**. Scaling, cropping or dropping frames
   breaks it; trimming the start or end is fine.
 - Reading decodes the whole video, so it takes noticeably longer than the `lsb` check.
-- The pattern uses a fixed built-in key, so this hides the subtitle from the eye, not from anyone who knows the
-  format. Do not use it for secrets.
+- The pattern key defaults to a public constant (the command line has no option to change it), so this hides the
+  subtitle from the eye, not from anyone who knows the format. Do not use it for secrets.
 - `--strength` (> 0) trades sturdiness against visibility; `--crf` (0-51) should stay at or below ~28, because a file
   compressed harder than the watermark survives cannot be read back. Both need `--robust`.
 - The measurements and the design are in `tools/prototype/`.
