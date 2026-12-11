@@ -51,6 +51,37 @@ to use 8 cores - 4 physical, 4 logical - this can be changed if needed
 by editing the script.
 
 
+Hiding methods
+--------------
+
+`ldge write` has two ways of hiding a subtitle:
+
+| | `lsb` (default) | `robust` (`--robust`) |
+|---|---|---|
+| Hidden in | least-significant bits of I-frame pixels | a faint noise pattern over every frame |
+| Survives lossy re-encoding | **no** (output is written losslessly) | yes: x264/x265 up to about CRF 28 from one copy, CRF 35 with ~3 repetitions |
+| Visible change | none | none to the eye (about 2 grey levels RMS, ~40 dB), but it is a real change to the picture |
+| Capacity | whole subtitle files | roughly 100 bits/s before error correction: a typical subtitle needs a minute or two of video |
+| Reading | `ldge read -i video -o out.srt` | the same command: it tries `lsb` first, then looks for a watermark |
+
+```bash
+ldge write --robust -i video.mp4 -s subs.srt -o out.mp4      # --strength 2.0 --crf 18 are the defaults
+ldge read -i out.mp4 -o recovered.srt                        # also works after the video has been re-encoded
+```
+
+Notes on `--robust`:
+
+- The video must be long enough to hold one copy of the subtitle (the error tells you how long). The bundled test
+  clips are only a few seconds, so loop them first or use `make test-robust`, which does that for you.
+- It only survives re-encoding **at the same resolution and frame rate**. Scaling, cropping or dropping frames
+  breaks it; trimming the start or end is fine.
+- Reading decodes the whole video, so it takes noticeably longer than the `lsb` check.
+- The pattern key defaults to a public constant (the command line has no option to change it), so this hides the
+  subtitle from the eye, not from anyone who knows the format. Do not use it for secrets.
+- `--strength` (> 0) trades sturdiness against visibility; `--crf` (0-51) should stay at or below ~28, because a file
+  compressed harder than the watermark survives cannot be read back. Both need `--robust`.
+- The measurements and the design are in `tools/prototype/`.
+
 Building
 --------
 

@@ -39,7 +39,12 @@ int main(int ac, char *av[]) {
         write_desc.add_options()
                 ("input_video,i", po::value<string>()->required(), "Input video file")
                 ("input_subtitle,s", po::value<string>()->required(), "Input subtitle file")
-                ("output_video,o", po::value<string>(), "Output video file");
+                ("output_video,o", po::value<string>(), "Output video file")
+                ("robust,r", "Robust method: survives lossy re-encoding, but only suits subtitle-sized "
+                             "payloads (a few bytes per second of video)")
+                ("strength", po::value<float>()->default_value(2.0f),
+                 "Robust method: watermark strength in luma levels (higher survives more compression but is more visible)")
+                ("crf", po::value<int>()->default_value(18), "Robust method: x264 CRF of the output video");
 
         general.add_options()
                 ("help,h", "Prints help message")
@@ -68,7 +73,7 @@ int main(int ac, char *av[]) {
             spdlog::set_level(spdlog::level::debug);
             spdlog::debug("spdlogging level set to DEBUG");
         } else {
-            spdlog::set_level(spdlog::level::off);
+            spdlog::set_level(spdlog::level::err);
         }
 
         po::notify(vm);
@@ -115,7 +120,17 @@ int main(int ac, char *av[]) {
                     return EXIT_FAILURE;
                 }
             } else {
-                cout << "\n\x1B[91mFile: " << input << " does not contain a steg file" << "\x1B[0m" << endl;
+                cout << "No LSB subtitle found; looking for a robust watermark (this decodes the whole video)..." << endl;
+                ret = vid->read_subtitle_robust();
+                if (ret == 0) {
+                    cout << "\x1B[32mSuccessfully saved the subtitle file: " << vid->subtitle_file->get_path() << "\x1B[0m" << endl;
+                    return EXIT_SUCCESS;
+                }
+                if (ret == -2) {
+                    cout << "\n\x1B[91mFile: " << input << " does not contain a steg file" << "\x1B[0m" << endl;
+                } else {
+                    cout << "\x1B[91mFailed to extract a subtitle file from: " << input << "\x1B[0m" << endl;
+                }
                 return EXIT_FAILURE;
             }
 
@@ -138,16 +153,25 @@ int main(int ac, char *av[]) {
             spdlog::debug("Building subtitle object");
             subtitle *sub = new subtitle(input_subtitle, RW::READ);
             spdlog::debug("Building video object");
+            if (!vm.count("robust") && (!vm["strength"].defaulted() || !vm["crf"].defaulted())) {
+                throw std::invalid_argument("--strength and --crf only apply to the robust method; add --robust "
+                                            "(without it the output is a lossless LSB file)");
+            }
             video *vid = new video(input_video, output_video, sub);
+            if (vm.count("robust")) {
+                vid->set_method(steg_method::robust);
+                vid->set_strength(vm["strength"].as<float>());
+                vid->set_crf(vm["crf"].as<int>());
+            }
 
             spdlog::debug("Starting to write to the video file");
             ret = vid->write_subtitle_file();
 
             if (ret == 0) {
-                spdlog::info("\x1B[32mSuccessfully written subtitle file to video\x1B[0m");
+                cout << "\x1B[32mSuccessfully written subtitle file to video\x1B[0m" << endl;
                 return EXIT_SUCCESS;
             } else {
-                spdlog::info("\x1B[91mFailed to write the subtitle file to the video\x1B[0m");
+                cout << "\x1B[91mFailed to write the subtitle file to the video\x1B[0m" << endl;
                 return EXIT_FAILURE;
             }
         } else {

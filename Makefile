@@ -1,4 +1,4 @@
-.PHONY: clean deps build test run read venv install-conan help docker-build docker-image
+.PHONY: clean deps build test test-robust run read venv install-conan help docker-build docker-image
 
 help:
 	@echo "Lodge Build System - Conan 2 Edition"
@@ -10,6 +10,7 @@ help:
 	@echo "  make deps          - Install dependencies via Conan"
 	@echo "  make build         - Build the CLI application"
 	@echo "  make test          - Run tests"
+	@echo "  make test-robust   - End-to-end re-encode survival check (needs ffmpeg CLI)"
 	@echo "  make run           - Build and run encode example"
 	@echo "  make read          - Read encoded video"
 	@echo "  make clean         - Clean build artifacts"
@@ -65,6 +66,12 @@ build: deps
 test: build
 	@echo "Running tests..."
 	cd build/build/Release && ctest --output-on-failure
+
+# End-to-end check of the robust (re-encode-surviving) method. Needs a built ldge and the ffmpeg CLI on THIS
+# machine. No `build` prerequisite on purpose: on immutable hosts (Bazzite) the build happens inside the
+# distrobox while this runs on the host; the script tells you to run `make build` if ldge is missing.
+test-robust:
+	./scripts/test_robust.sh
 
 # Run encode example
 run: build
