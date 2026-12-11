@@ -1279,6 +1279,11 @@ namespace {
             err = (exclusive && errno == EEXIST) ? "exists" : std::strerror(errno);
             return false;
         }
+        // With O_EXCL we created this file ourselves, so on failure remove the partial result: left behind, it would
+        // make the next run report "already exists" for a file that is incomplete.
+        auto abandon = [&]() {
+            if (exclusive) ::unlink(path.c_str());
+        };
         size_t off = 0;
         while (off < n) {
             const ssize_t w = ::write(fd, data + off, n - off);
@@ -1286,12 +1291,14 @@ namespace {
                 if (errno == EINTR) continue;
                 err = std::strerror(errno);
                 ::close(fd);
+                abandon();
                 return false;
             }
             off += static_cast<size_t>(w);
         }
         if (::close(fd) != 0) {   // close can report a deferred write error
             err = std::strerror(errno);
+            abandon();
             return false;
         }
         return true;
