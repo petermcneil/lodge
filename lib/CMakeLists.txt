@@ -11,6 +11,7 @@ file (GLOB LIB_SOURCE_FILES "${LIBRARY_SRC_PATH}/*.cpp")
 
 find_package(ffmpeg REQUIRED)
 find_package(spdlog REQUIRED)
+find_package(ZLIB REQUIRED)
 
 add_library (${PROJECT_NAME} STATIC ${LIB_SOURCE_FILES} ${LIB_HEADER_FILES})
 
@@ -18,6 +19,7 @@ target_link_libraries(${PROJECT_NAME}
     PUBLIC
         spdlog::spdlog
         ffmpeg::ffmpeg
+        ZLIB::ZLIB
         Boost::filesystem
         Boost::program_options
         Boost::regex

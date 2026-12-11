@@ -1,6 +1,8 @@
 #include <utility>
 #include <iostream>
 #include <functional>
+#include <fstream>
+#include <iterator>
 #include "video.h"
 #include "encoder.h"
 
@@ -420,8 +422,13 @@ int video::open_output_file() {
                     encoder_context->time_base = in_stream->time_base;
                 }
 
-                //THIS ENSURES NO COMPRESSION FOR H.264
-                av_opt_set(encoder_context->priv_data, "crf", "0", 0);
+                if (this->method == steg_method::robust) {
+                    // the watermark is designed to survive a normal lossy encode, so don't write a huge lossless file
+                    av_opt_set(encoder_context->priv_data, "crf", std::to_string(this->robust_crf).c_str(), 0);
+                } else {
+                    //THIS ENSURES NO COMPRESSION FOR H.264
+                    av_opt_set(encoder_context->priv_data, "crf", "0", 0);
+                }
             } else {
                 encoder_context->sample_rate = decoder_context->sample_rate;
                 av_channel_layout_copy(&encoder_context->ch_layout, &decoder_context->ch_layout);
@@ -676,6 +683,27 @@ int video::encode_write_frame(AVFrame *filt_frame, unsigned int stream_index, in
     AVCodecContext *enc_ctx = stream_ctx[stream_index].enc_ctx;
     int packet_count = 0;
 
+    if (filt_frame && this->wm_embedder && enc_ctx->codec_type == AVMEDIA_TYPE_VIDEO) {
+        // Robust method: every video frame carries part of the watermark.
+        const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(filt_frame->format));
+        if (!desc || (desc->flags & (AV_PIX_FMT_FLAG_BITSTREAM | AV_PIX_FMT_FLAG_HWACCEL | AV_PIX_FMT_FLAG_PAL)) ||
+            desc->comp[0].depth != 8 || desc->comp[0].plane != 0 || desc->comp[0].step != 1) {
+            spdlog::error("The robust method needs an 8-bit planar YUV or grey video (this one is {})",
+                          desc ? desc->name : "unknown");
+            av_frame_free(&filt_frame);
+            return AVERROR_INVALIDDATA;
+        }
+        // the frame may share its buffer with the decoder's reference pictures: never modify those in place
+        retu = av_frame_make_writable(filt_frame);
+        if (retu < 0) {
+            spdlog::error("Could not make the frame writable: {}", av_err2str(retu));
+            av_frame_free(&filt_frame);
+            return retu;
+        }
+        this->wm_embedder->embed_frame(filt_frame->data[0], filt_frame->linesize[0], filt_frame->width,
+                                       filt_frame->height);
+    }
+
     // Perform steganography on I-frames if headers are available (only when not flushing)
     // Use filt_frame->pict_type instead of frame->pict_type for correct I-frame detection
     if (filt_frame && !this->headers->empty() && filt_frame->pict_type == AV_PICTURE_TYPE_I) {
@@ -820,10 +848,59 @@ int video::write_subtitle_file() {
     unsigned int stream_index;
     unsigned int i;
 
+    if (this->method == steg_method::robust) {
+        // payload = [1 byte: name length][file name][file contents]
+        const boost::filesystem::path sub_path = this->subtitle_file->get_path();
+        std::ifstream in(sub_path.string(), std::ios::binary);
+        if (!in) {
+            spdlog::error("Cannot read subtitle file {}", sub_path.string());
+            return -1;
+        }
+        std::vector<uint8_t> payload;
+        std::string name = sub_path.filename().string().substr(0, 255);
+        payload.push_back(static_cast<uint8_t>(name.size()));
+        payload.insert(payload.end(), name.begin(), name.end());
+        payload.insert(payload.end(), std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        try {
+            this->wm_embedder = std::make_unique<wm::embedder>(payload, this->wm_params);
+        } catch (const std::exception &e) {
+            spdlog::error("Cannot embed this subtitle with the robust method: {}", e.what());
+            return -1;
+        }
+        spdlog::info("Robust method: {} bytes -> {} coded bytes, one repetition every {} frames",
+                     payload.size(), this->wm_embedder->stream_bytes(), this->wm_embedder->cycle_frames());
+    }
+
     retu = open_input_file();
     if (retu < 0) {
         spdlog::error("Cannot open input file");
         return retu;
+    }
+
+    if (this->wm_embedder) {
+        // refuse to write a watermark that can never be read back: the video must hold at least one full cycle
+        const int vs = av_find_best_stream(input_format_context, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+        if (vs >= 0) {
+            const AVStream *st = input_format_context->streams[vs];
+            const AVRational fps = st->avg_frame_rate.num > 0 ? st->avg_frame_rate : st->r_frame_rate;
+            int64_t frames = st->nb_frames;
+            if (frames <= 0 && fps.num > 0 && st->duration > 0 && st->duration != AV_NOPTS_VALUE) {
+                frames = av_rescale_q(st->duration, st->time_base, av_inv_q(fps));
+            }
+            if (frames <= 0 && fps.num > 0 && input_format_context->duration > 0) {
+                frames = av_rescale(input_format_context->duration, fps.num, static_cast<int64_t>(fps.den) * AV_TIME_BASE);
+            }
+            const int64_t needed = static_cast<int64_t>(this->wm_embedder->cycle_frames());
+            if (frames > 0 && frames < needed) {
+                spdlog::error("This video is too short for the robust method: it has about {} frames but this subtitle "
+                              "needs at least {} ({:.1f} s at {:.2f} fps). Use a longer video, a smaller subtitle, "
+                              "or the lsb method.",
+                              frames, needed, fps.num > 0 ? needed * fps.den / static_cast<double>(fps.num) : 0.0,
+                              fps.den > 0 ? fps.num / static_cast<double>(fps.den) : 0.0);
+                end(0);   // release everything quietly; the error above is the useful message
+                return -1;
+            }
+        }
     }
 
     retu = open_output_file();
@@ -893,7 +970,9 @@ int video::write_subtitle_file() {
                     frame->pts = stream_ctx[stream_index].frame_count++;
                 }
                 if (first) {
-                    this->generate_frame_headers(frame);
+                    if (this->method == steg_method::lsb) {
+                        this->generate_frame_headers(frame);
+                    }
                     first = false;
                 }
 
@@ -1177,4 +1256,142 @@ int video::init_read() {
     }
 
     return 0;
+}
+
+int video::read_subtitle_robust() {
+    AVFormatContext *fmt = nullptr;
+    AVCodecContext *dec_ctx = nullptr;
+    AVPacket *rpkt = av_packet_alloc();
+    AVFrame *rframe = av_frame_alloc();
+    int retu = 0;
+    int stream_idx = -1;
+
+    auto cleanup = [&]() {
+        av_packet_free(&rpkt);
+        av_frame_free(&rframe);
+        avcodec_free_context(&dec_ctx);
+        avformat_close_input(&fmt);
+    };
+
+    retu = avformat_open_input(&fmt, this->input_file_path.c_str(), nullptr, nullptr);
+    if (retu < 0) {
+        spdlog::error("Cannot open {}: {}", this->input_file_path.string(), av_err2str(retu));
+        cleanup();
+        return retu;
+    }
+    retu = avformat_find_stream_info(fmt, nullptr);
+    if (retu < 0) {
+        spdlog::error("Cannot read stream info: {}", av_err2str(retu));
+        cleanup();
+        return retu;
+    }
+    const AVCodec *codec = nullptr;
+    stream_idx = av_find_best_stream(fmt, AVMEDIA_TYPE_VIDEO, -1, -1, &codec, 0);
+    if (stream_idx < 0 || !codec) {
+        spdlog::error("No video stream found");
+        cleanup();
+        return -1;
+    }
+    dec_ctx = avcodec_alloc_context3(codec);
+    avcodec_parameters_to_context(dec_ctx, fmt->streams[stream_idx]->codecpar);
+    retu = avcodec_open2(dec_ctx, codec, nullptr);
+    if (retu < 0) {
+        spdlog::error("Cannot open the decoder: {}", av_err2str(retu));
+        cleanup();
+        return retu;
+    }
+
+    wm::decoder decoder(this->wm_params);
+    int64_t frames = 0;
+    bool bad_format = false;
+
+    auto feed = [&](AVFrame *f) {
+        const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(f->format));
+        if (!desc || (desc->flags & (AV_PIX_FMT_FLAG_BITSTREAM | AV_PIX_FMT_FLAG_HWACCEL | AV_PIX_FMT_FLAG_PAL)) ||
+            desc->comp[0].depth != 8 || desc->comp[0].plane != 0 || desc->comp[0].step != 1) {
+            bad_format = true;
+            return;
+        }
+        decoder.add_frame(f->data[0], f->linesize[0], f->width, f->height);
+        ++frames;
+    };
+
+    // read, decode, feed; a null packet at the end drains the decoder
+    bool draining = false;
+    while (!bad_format) {
+        if (!draining) {
+            retu = av_read_frame(fmt, rpkt);
+            if (retu < 0) {
+                draining = true;
+                avcodec_send_packet(dec_ctx, nullptr);
+            } else if (rpkt->stream_index != stream_idx) {
+                av_packet_unref(rpkt);
+                continue;
+            } else {
+                retu = avcodec_send_packet(dec_ctx, rpkt);
+                av_packet_unref(rpkt);
+                if (retu < 0) {
+                    spdlog::error("Error sending a packet to the decoder: {}", av_err2str(retu));
+                    break;
+                }
+            }
+        }
+        while (true) {
+            int r = avcodec_receive_frame(dec_ctx, rframe);
+            if (r == AVERROR(EAGAIN) || r == AVERROR_EOF) break;
+            if (r < 0) {
+                spdlog::error("Error decoding a frame: {}", av_err2str(r));
+                bad_format = true;
+                break;
+            }
+            try {
+                feed(rframe);
+            } catch (const std::exception &e) {
+                spdlog::error("{}", e.what());
+                bad_format = true;
+            }
+            av_frame_unref(rframe);
+            if (frames % 500 == 0) spdlog::debug("Decoded {} frames (locked: {})", frames, decoder.locked());
+        }
+        if (draining) break;
+    }
+    cleanup();
+
+    if (bad_format) {
+        spdlog::error("The robust method needs an 8-bit planar YUV or grey video");
+        return -1;
+    }
+
+    wm::decode_result result = decoder.finish();
+    spdlog::debug("Robust decode: {} frames, phase offset {}, lock ratio {:.2f}, best sync {:.2f}, {} candidates, "
+                  "min copies {}, RS corrected {} bytes, erased {}",
+                  result.frames, result.frame_offset, result.lock_ratio, result.best_sync, result.candidates,
+                  result.min_copies, result.rs_corrected, result.rs_erased);
+    if (!result.ok) {
+        spdlog::error("No robust subtitle recovered: {}", result.reason);
+        return -2;
+    }
+
+    const std::vector<uint8_t> &payload = result.payload;
+    if (payload.empty() || payload.size() < static_cast<size_t>(1 + payload[0])) {
+        spdlog::error("Recovered data is not a lodge subtitle payload");
+        return -3;
+    }
+    std::string name(payload.begin() + 1, payload.begin() + 1 + payload[0]);
+    boost::filesystem::path out_path;
+    if (this->subtitle_file != nullptr) {
+        out_path = this->subtitle_file->get_path();
+    } else {
+        // never let the embedded name escape the video's directory
+        out_path = this->input_file_path.parent_path() / boost::filesystem::path(name).filename();
+        this->subtitle_file = new subtitle(out_path, RW::WRITE);
+    }
+    std::ofstream out(out_path.string(), std::ios::binary | std::ios::trunc);
+    if (!out) {
+        spdlog::error("Cannot write {}", out_path.string());
+        return -4;
+    }
+    out.write(reinterpret_cast<const char *>(payload.data() + 1 + payload[0]),
+              static_cast<std::streamsize>(payload.size() - 1 - payload[0]));
+    return out.good() ? 0 : -4;
 }

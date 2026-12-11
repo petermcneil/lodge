@@ -15,6 +15,7 @@ extern "C" {
 #include <libavutil/log.h>
 }
 
+#include <memory>
 #include <string>
 #include <boost/filesystem.hpp>
 #include <boost/regex.hpp>
@@ -22,8 +23,21 @@ extern "C" {
 
 #include "subtitle.h"
 #include "frame_header.h"
+#include "watermark.h"
 
 namespace lodge {
+
+    /**
+     * How the subtitle is hidden in the video.
+     *  - lsb:    least-significant bits of I-frame pixels. Large capacity and no visible change, but destroyed by
+     *            any lossy re-encode. The output is encoded losslessly.
+     *  - robust: faint keyed spread-spectrum watermark (see watermark.h). Survives lossy re-encoding but carries
+     *            only a few bytes per second, so it suits subtitle-sized payloads on videos of a minute or more.
+     */
+    enum class steg_method {
+        lsb,
+        robust
+    };
 
     class video {
     private:
@@ -79,6 +93,11 @@ namespace lodge {
         AVPacket *pkt;
         int video_stream;
 
+        steg_method method = steg_method::lsb;
+        wm::params wm_params;
+        int robust_crf = 18;
+        std::unique_ptr<wm::embedder> wm_embedder;
+
         char read_char_from_frame(AVFrame *fr);
 
         int *write_char_to_frame(AVFrame *fr, std::bitset<8> bs);
@@ -122,6 +141,22 @@ namespace lodge {
         int read_subtitle_file();
 
         bool has_steg_file();
+
+        /** Choose the steganography method for write_subtitle_file() (default: lsb). */
+        void set_method(steg_method m) { method = m; }
+
+        /** Robust method only: RMS amplitude of the watermark in luma levels (default 2.0; higher = sturdier but more visible). */
+        void set_strength(float s) { wm_params.strength = s; }
+
+        /** Robust method only: x264 CRF of the output video (default 18). The lsb method always writes losslessly. */
+        void set_crf(int crf) { robust_crf = crf; }
+
+        /**
+         * Decode a subtitle embedded with the robust method. Decodes every video frame, so it is much slower than
+         * the lsb check. Writes to subtitle_file if one was given, otherwise next to the video under the original name.
+         * @return 0 on success
+         */
+        int read_subtitle_robust();
 
     };
 

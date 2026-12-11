@@ -77,6 +77,21 @@ cmake --build build/build/Release
 - Enables multi-frame subtitle distribution
 - Regex-based parsing for robustness
 
+**watermark.h/cpp + reed_solomon.h/cpp** - robust ("--robust") steganography method
+- Survives lossy re-encoding, unlike LSB. Design, measurements and a Python reference are in `tools/prototype/`
+- `wm::embedder` (per frame, in place on the luma plane) and `wm::decoder` (streaming, `add_frame()` then `finish()`) are
+  independent of FFmpeg and unit-tested with synthetic frames (`TestWatermark.cpp`, `TestReedSolomon.cpp`)
+- Format: payload -> zlib -> `LG`+len+CRC32 -> Reed-Solomon (48 parity bytes/255) -> byte-interleaved -> 8-byte segments
+  of 16 frames each. Cycle = [sync segment][header segment (ML-decoded [64,16] code)][data segments...], repeated
+- Pattern signs for all 64 bits of a cell come from ONE 64-bit hash (splitmix64 stream), so embedding is a popcount per cell
+- Decoder is blind: finds the frame phase by energy search, sync by correlation, then soft-combines repeated cycles
+- `video.cpp`: `encode_write_frame()` embeds in every video frame when `method == robust` (it calls
+  `av_frame_make_writable` first because frames can share buffers with decoder reference pictures);
+  `read_subtitle_robust()` decodes the whole file. Robust output uses `--crf` (default 18), LSB output stays lossless
+- The video must hold at least one full cycle (`write` refuses otherwise); bundled clips are too short, `scripts/test_robust.sh` loops them
+- Changing ANYTHING about the bit layout (patterns, header code, RS parameters, interleaving) breaks decoding of
+  previously written files: there is no version field yet
+
 ### FFmpeg Integration
 
 **Recent Migration** (commit ed2338f): Upgraded from FFmpeg 4.x to 7.1.2
@@ -142,6 +157,11 @@ Uses Catch2 v3 framework. Tests in `lib/test/src/`:
 
 **Test resource paths**: The test CMakeLists.txt defines `TEST_RESOURCES_DIR` pointing to the source directory, so tests can find subtitle/video files regardless of build directory location.
 
+**Robust method end-to-end** (`make test-robust`, or `./scripts/test_robust.sh`): needs the ffmpeg CLI, so on Bazzite run it
+on the host after building in the box. Embeds into a looped clip, re-encodes at several CRFs, and checks the subtitle
+comes back identical (plus a negative control on unmarked video). Measured limits: x264/x265 to about CRF 28 from one
+copy of the payload, CRF 35 with ~3 copies, CRF 40 fails.
+
 **Run tests**:
 ```bash
 make test
@@ -153,7 +173,7 @@ ctest --output-on-failure
 ./lib/test/lodge_tests "test name"
 ```
 
-**Current status**: All tests pass (10/10 test cases, 47/47 assertions). FFmpeg filter and steganography issues resolved.
+**Current status**: all tests pass (`make test`; includes the Reed-Solomon and watermark unit tests). FFmpeg filter and steganography issues resolved.
 
 ## Common Development Tasks
 
@@ -231,6 +251,10 @@ Image includes all system dependencies and pre-installed Conan cache.
 - Uses GCC by default
 - Requires pkg-config for FFmpeg detection
 - May need `libva-dev`, `libvdpau-dev` for hardware acceleration
+
+**Bazzite / immutable Fedora (Silverblue, Kinoite, ...)**:
+- Host has no apt/dnf, so `./scripts/dependencies.sh` creates an Ubuntu 24.04 distrobox (`lodge-build`, override with `LODGE_BOX`) and runs the Ubuntu setup inside it
+- Run builds in the box: `distrobox enter lodge-build -- make build` (home dir and repo are shared with the host)
 
 **Cross-compilation**: Not currently supported
 
