@@ -95,7 +95,38 @@ if [[ "$OSTYPE" == "darwin"* ]]; then
     printDash
 
 elif [[ "$OSTYPE" == "linux-gnu"* ]]; then
-    if grep -q "Ubuntu\|Debian" /etc/os-release 2>/dev/null; then
+    if [ ! -f /run/.containerenv ] && [ ! -f /.dockerenv ] && \
+       { [ -e /run/ostree-booted ] || grep -qi "bazzite\|silverblue\|kinoite\|aurora\|bluefin" /etc/os-release 2>/dev/null; }; then
+        # Immutable Fedora-based desktops (Bazzite, Silverblue, ...): the host cannot
+        # use apt/dnf, so build inside an Ubuntu 24.04 distrobox (same as the Dockerfile).
+        # Inside the container this script re-runs and takes the Ubuntu/Debian branch.
+        BOX_NAME="${LODGE_BOX:-lodge-build}"
+        printSystem "Immutable Fedora (Bazzite/Silverblue)" "distrobox ($BOX_NAME, Ubuntu 24.04)"
+
+        if ! command -v distrobox &> /dev/null; then
+            echo "ERROR: distrobox not found. It ships with Bazzite; otherwise install it first."
+            exit 1
+        fi
+
+        if ! distrobox list 2>/dev/null | awk -F'|' '{gsub(/ /,"",$2); print $2}' | grep -qx "$BOX_NAME"; then
+            echo "Creating distrobox '$BOX_NAME'..."
+            distrobox create --yes --name "$BOX_NAME" --image docker.io/library/ubuntu:24.04
+        else
+            echo "Distrobox '$BOX_NAME' already exists"
+        fi
+
+        distrobox enter "$BOX_NAME" -- bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/dependencies.sh"
+
+        echo ""
+        printDash
+        echo "✅ Bazzite build environment ready!"
+        echo ""
+        echo "Run all make targets inside the box (home and repo are shared):"
+        echo "  distrobox enter $BOX_NAME -- make build"
+        echo "  distrobox enter $BOX_NAME -- make test"
+        printDash
+
+    elif grep -q "Ubuntu\|Debian" /etc/os-release 2>/dev/null; then
         printSystem "Ubuntu/Debian" "apt"
 
         echo "Updating package lists..."
@@ -162,7 +193,9 @@ elif [[ "$OSTYPE" == "linux-gnu"* ]]; then
             libxcb-present-dev \
             libxcb-composite0-dev \
             libxcb-ewmh-dev \
-            libxcb-res0-dev
+            libxcb-res0-dev \
+            libxcb-xkb-dev \
+            uuid-dev
 
         install_conan
 

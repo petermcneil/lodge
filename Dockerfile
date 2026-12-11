@@ -80,6 +80,7 @@ RUN apt-get update && apt-get install -y \
     libxcb-composite0-dev \
     libxcb-ewmh-dev \
     libxcb-res0-dev \
+    uuid-dev \
     libxcb-xkb-dev \
     # Other dependencies
     uuid-dev \
