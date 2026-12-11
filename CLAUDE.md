@@ -58,7 +58,7 @@ Each I-frame gets a text header `|L|(char count)|(filename)|(total frames)|(fram
 
 ### Robust method (`watermark.*`, `reed_solomon.*`; independent of FFmpeg)
 
-Faint (~2 grey levels RMS, ~40 dB) keyed spread-spectrum pattern over 4x4-pixel cells of the **luma plane of every frame**. API: `wm::embedder::embed_frame()` per frame in order; `wm::decoder::add_frame()` per frame then `finish()`. Both are unit-tested with synthetic frames, no video needed.
+Faint (~2 grey levels RMS, ~40 dB) spread-spectrum pattern over 4x4-pixel cells of the **luma plane of every frame**. API: `wm::embedder::embed_frame()` per frame in order; `wm::decoder::add_frame()` per frame then `finish()`. Both are unit-tested with synthetic frames, no video needed.
 
 How the bits are laid out (all of it is part of the on-disk format):
 - payload -> zlib -> `"LG"` + len + CRC32 -> Reed-Solomon (48 parity bytes per 255-byte block, byte-interleaved across blocks) -> 8-byte segments
@@ -72,6 +72,7 @@ Consequences to remember:
 - Survives re-encoding at the **same resolution and frame rate** only (trimming the ends is fine). Measured limits: x264/x265 up to about CRF 28 from one copy, CRF 35 with ~3 copies, CRF 40 fails.
 - Robust output is encoded with `--crf` (default 18) instead of lossless.
 - Capacity is only ~100 bits/s before error correction (a 94-byte subtitle needs ~13 s of video).
+- The pattern key is a fixed default constant (`wm::params::key`, no CLI option): the watermark is invisible, not secret.
 
 `tools/prototype/` holds the Python reference implementation (`watermark_proto.py`) and the parameter sweeps that justify these numbers, including the abandoned block-QIM approach (works but visibly blocky). Prototype and C++ are not bit-compatible (different pattern generators).
 

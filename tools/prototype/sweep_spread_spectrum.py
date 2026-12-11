@@ -12,7 +12,10 @@ STATIC = 0
 
 
 def run(cmd, inp=None):
-    return subprocess.run(cmd, input=inp, capture_output=True, check=True).stdout
+    r = subprocess.run(cmd, input=inp, capture_output=True)
+    if r.returncode:
+        sys.exit(f"{cmd[0]} failed (exit {r.returncode}): {r.stderr.decode(errors='replace')[-600:]}")
+    return r.stdout
 
 
 raw = run(["ffmpeg", "-v", "error", "-i", SRC, "-vf", f"scale={W}:{H}", "-pix_fmt", "yuv420p",
@@ -79,10 +82,11 @@ def through(frames, crf):
 
 rng = np.random.default_rng(3)
 Ts = (1, 4, 16)
-print("BER% at T=1/4/16 frames combined.  capacity = M/T bits per frame (before ECC)")
+print("BER% at T=1/4/16 frames combined.  capacity = M/SEG = 4 bits per frame (before ECC)")
 print(f"{'mode':>8} {'cell':>4} {'alpha':>5} {'mask':>4} {'PSNR':>5} | " +
       " | ".join(f"crf{c}  T=1 / 4 / 16" for c in (18, 23, 28)), flush=True)
-cfgs = [(0, 4, 2.0, 1), (0, 8, 2.0, 1), (0, 8, 1.5, 1)]
+# full grid: per-frame vs per-segment-static patterns, cell size, amplitude, with and without texture masking
+cfgs = [(st, c, a, mk) for st in (0, 1) for c in (4, 8) for a in (1.0, 1.5, 2.0) for mk in (0, 1)]
 for st, c, a, mk in cfgs:
     STATIC = st
     bits = rng.choice(np.float32([-1, 1]), size=(n // SEG, M))

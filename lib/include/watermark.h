@@ -24,8 +24,9 @@
  *    frame phase blindly, locates sync, soft-decodes the header (maximum likelihood), combines every repeated
  *    copy of each segment and runs Reed-Solomon (with erasure marking for unreliable bytes).
  *
- * The decoder never needs the original video. Encoder and decoder must use the same `params` (the key acts as a
- * shared secret) and the same frame dimensions.
+ * The decoder never needs the original video. Encoder and decoder must use the same `params` and the same frame
+ * dimensions. The pattern key is a fixed default constant: this hides the subtitle from the eye, not from someone
+ * who knows the format.
  */
 namespace lodge {
     namespace wm {
@@ -38,13 +39,16 @@ namespace lodge {
         struct params {
             int cell = 4;                    // pattern cell size in pixels
             float strength = 2.0f;           // RMS amplitude of the embedded field, in luma levels
-            uint64_t key = 0x4c6f64676521ULL; // shared secret: seeds the pattern generator
+            // Seeds the pattern generator. Encoder and decoder must agree. The default is a public constant, so this
+            // is NOT a secret: anyone with the source can detect and decode the watermark. (No CLI option sets it yet.)
+            uint64_t key = 0x4c6f64676521ULL;
             bool interleave = true;          // interleave RS blocks (written into the stream header)
         };
 
         class embedder {
         public:
-            /** @throws std::invalid_argument if the payload is too large for one cycle (see max_payload_bytes). */
+            /** @throws std::invalid_argument if the payload is too large for one cycle (see max_payload_bytes),
+             *  or if `params` are unusable (cell outside 1..32, strength not finite and > 0). */
             embedder(const std::vector<uint8_t> &payload, params p = params());
 
             /**

@@ -80,6 +80,12 @@ TEST_CASE("Reed-Solomon reports failure beyond capacity instead of returning the
     REQUIRE(failures > 50);  // overwhelmingly detected
 }
 
+TEST_CASE("Reed-Solomon encode refuses blocks that decode could never accept", "[rs]") {
+    REQUIRE_THROWS_AS(encode(std::vector<uint8_t>(210, 1), 48), std::invalid_argument);   // 258 > 255
+    REQUIRE_THROWS_AS(encode(std::vector<uint8_t>(10, 1), 0), std::invalid_argument);
+    REQUIRE_NOTHROW(encode(std::vector<uint8_t>(207, 1), 48));                              // exactly 255
+}
+
 TEST_CASE("Reed-Solomon rejects malformed input", "[rs]") {
     std::vector<uint8_t> out;
     REQUIRE_FALSE(decode(std::vector<uint8_t>(10, 0), 10, {}, out));        // no data bytes

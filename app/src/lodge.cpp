@@ -149,6 +149,10 @@ int main(int ac, char *av[]) {
             spdlog::debug("Building subtitle object");
             subtitle *sub = new subtitle(input_subtitle, RW::READ);
             spdlog::debug("Building video object");
+            if (!vm.count("robust") && (!vm["strength"].defaulted() || !vm["crf"].defaulted())) {
+                throw std::invalid_argument("--strength and --crf only apply to the robust method; add --robust "
+                                            "(without it the output is a lossless LSB file)");
+            }
             video *vid = new video(input_video, output_video, sub);
             if (vm.count("robust")) {
                 vid->set_method(steg_method::robust);

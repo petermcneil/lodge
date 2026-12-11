@@ -177,6 +177,21 @@ TEST_CASE("a lost burst of segments is recovered when interleaved", "[watermark]
     REQUIRE_FALSE(run(false).ok);         // 64 lost bytes land in one block: beyond even erasure decoding (48)
 }
 
+TEST_CASE("unusable parameters are rejected up front", "[watermark]") {
+    auto payload = bytes_of("hi");
+    for (int cell : {0, -4, 64}) {
+        params p;
+        p.cell = cell;
+        REQUIRE_THROWS_AS(embedder(payload, p), std::invalid_argument);
+        REQUIRE_THROWS_AS(decoder(p), std::invalid_argument);
+    }
+    for (float s : {0.0f, -1.0f, std::nanf(""), INFINITY}) {
+        params p;
+        p.strength = s;
+        REQUIRE_THROWS_AS(embedder(payload, p), std::invalid_argument);
+    }
+}
+
 TEST_CASE("embedder rejects payloads that do not fit", "[watermark]") {
     std::mt19937 rng(1);
     std::vector<uint8_t> huge(40000);

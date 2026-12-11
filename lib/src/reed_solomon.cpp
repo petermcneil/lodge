@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <stdexcept>
 
 namespace lodge {
     namespace rs {
@@ -185,6 +186,8 @@ namespace lodge {
         }
 
         std::vector<uint8_t> encode(const std::vector<uint8_t> &data, int nsym) {
+            if (nsym <= 0 || nsym >= 255 || data.size() + static_cast<size_t>(nsym) > 255)
+                throw std::invalid_argument("Reed-Solomon block must be at most 255 bytes including parity");
             poly g = generator(nsym);
             poly buf(data.begin(), data.end());
             buf.resize(data.size() + nsym, 0);

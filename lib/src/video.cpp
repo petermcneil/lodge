@@ -424,7 +424,9 @@ int video::open_output_file() {
 
                 if (this->method == steg_method::robust) {
                     // the watermark is designed to survive a normal lossy encode, so don't write a huge lossless file
-                    av_opt_set(encoder_context->priv_data, "crf", std::to_string(this->robust_crf).c_str(), 0);
+                    if (av_opt_set(encoder_context->priv_data, "crf", std::to_string(this->robust_crf).c_str(), 0) < 0) {
+                        spdlog::warn("This encoder has no 'crf' option, so --crf {} was not applied", this->robust_crf);
+                    }
                 } else {
                     //THIS ENSURES NO COMPRESSION FOR H.264
                     av_opt_set(encoder_context->priv_data, "crf", "0", 0);
@@ -700,8 +702,14 @@ int video::encode_write_frame(AVFrame *filt_frame, unsigned int stream_index, in
             av_frame_free(&filt_frame);
             return retu;
         }
-        this->wm_embedder->embed_frame(filt_frame->data[0], filt_frame->linesize[0], filt_frame->width,
-                                       filt_frame->height);
+        try {
+            this->wm_embedder->embed_frame(filt_frame->data[0], filt_frame->linesize[0], filt_frame->width,
+                                           filt_frame->height);
+        } catch (const std::exception &e) {
+            spdlog::error("Cannot embed the watermark: {}", e.what());
+            av_frame_free(&filt_frame);
+            return AVERROR_INVALIDDATA;
+        }
     }
 
     // Perform steganography on I-frames if headers are available (only when not flushing)
@@ -1321,9 +1329,13 @@ int video::read_subtitle_robust() {
     while (!bad_format) {
         if (!draining) {
             retu = av_read_frame(fmt, rpkt);
-            if (retu < 0) {
+            if (retu == AVERROR_EOF) {
                 draining = true;
                 avcodec_send_packet(dec_ctx, nullptr);
+            } else if (retu < 0) {
+                spdlog::error("Error reading the video (truncated or unreadable file?): {}", av_err2str(retu));
+                cleanup();
+                return retu;
             } else if (rpkt->stream_index != stream_idx) {
                 av_packet_unref(rpkt);
                 continue;
@@ -1384,6 +1396,11 @@ int video::read_subtitle_robust() {
     } else {
         // never let the embedded name escape the video's directory
         out_path = this->input_file_path.parent_path() / boost::filesystem::path(name).filename();
+        if (boost::filesystem::exists(out_path)) {
+            spdlog::error("{} already exists and would be overwritten; pass -o to choose an output file",
+                          out_path.string());
+            return -5;
+        }
         this->subtitle_file = new subtitle(out_path, RW::WRITE);
     }
     std::ofstream out(out_path.string(), std::ios::binary | std::ios::trunc);
@@ -1393,5 +1410,10 @@ int video::read_subtitle_robust() {
     }
     out.write(reinterpret_cast<const char *>(payload.data() + 1 + payload[0]),
               static_cast<std::streamsize>(payload.size() - 1 - payload[0]));
-    return out.good() ? 0 : -4;
+    out.close();   // flush, so a deferred write error is reported instead of silently losing data
+    if (out.fail()) {
+        spdlog::error("Failed while writing {}", out_path.string());
+        return -4;
+    }
+    return 0;
 }

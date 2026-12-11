@@ -115,7 +115,9 @@ elif [[ "$OSTYPE" == "linux-gnu"* ]]; then
             echo "Distrobox '$BOX_NAME' already exists"
         fi
 
-        distrobox enter "$BOX_NAME" -- bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/dependencies.sh"
+        # The box shares $HOME; a checkout elsewhere is only visible under /run/host, so try both.
+        SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/dependencies.sh"
+        distrobox enter "$BOX_NAME" -- bash -c 'if [ -f "$0" ]; then exec bash "$0"; else exec bash "/run/host$0"; fi' "$SELF"
 
         echo ""
         printDash

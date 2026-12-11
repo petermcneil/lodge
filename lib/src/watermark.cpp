@@ -382,8 +382,17 @@ namespace lodge {
             }
         }
 
+        namespace {
+            void check_params(const params &p) {
+                if (p.cell < 1 || p.cell > 32) throw std::invalid_argument("watermark cell size must be between 1 and 32");
+                if (!std::isfinite(p.strength) || p.strength <= 0.0f)
+                    throw std::invalid_argument("watermark strength must be a finite number greater than 0");
+            }
+        }
+
         // ============================================================ embedder
         embedder::embedder(const std::vector<uint8_t> &payload, params prm) : p(prm) {
+            check_params(p);
             cycle = detail::build_cycle(payload, p.interleave, &stream_len);
         }
 
@@ -452,7 +461,9 @@ namespace lodge {
         }
 
         // ============================================================ decoder
-        decoder::decoder(params prm) : p(prm) {}
+        decoder::decoder(params prm) : p(prm) {
+            check_params(p);
+        }
 
         void decoder::lowres_hp(const uint8_t *luma, int stride, std::vector<float> &out) {
             const int c = p.cell;

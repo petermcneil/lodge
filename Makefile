@@ -67,8 +67,10 @@ test: build
 	@echo "Running tests..."
 	cd build/build/Release && ctest --output-on-failure
 
-# End-to-end check of the robust (re-encode-surviving) method; needs the ffmpeg CLI on this machine
-test-robust: build
+# End-to-end check of the robust (re-encode-surviving) method. Needs a built ldge and the ffmpeg CLI on THIS
+# machine. No `build` prerequisite on purpose: on immutable hosts (Bazzite) the build happens inside the
+# distrobox while this runs on the host; the script tells you to run `make build` if ldge is missing.
+test-robust:
 	./scripts/test_robust.sh
 
 # Run encode example

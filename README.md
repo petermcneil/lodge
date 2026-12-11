@@ -58,7 +58,7 @@ Hiding methods
 
 | | `lsb` (default) | `robust` (`--robust`) |
 |---|---|---|
-| Hidden in | least-significant bits of I-frame pixels | a faint keyed noise pattern over every frame |
+| Hidden in | least-significant bits of I-frame pixels | a faint noise pattern over every frame |
 | Survives lossy re-encoding | **no** (output is written losslessly) | yes: x264/x265 up to about CRF 28 from one copy, CRF 35 with ~3 repetitions |
 | Visible change | none | none to the eye (about 2 grey levels RMS, ~40 dB), but it is a real change to the picture |
 | Capacity | whole subtitle files | roughly 100 bits/s before error correction: a typical subtitle needs a minute or two of video |
@@ -76,7 +76,11 @@ Notes on `--robust`:
 - It only survives re-encoding **at the same resolution and frame rate**. Scaling, cropping or dropping frames
   breaks it; trimming the start or end is fine.
 - Reading decodes the whole video, so it takes noticeably longer than the `lsb` check.
-- `--strength` trades sturdiness against visibility. The measurements and the design are in `tools/prototype/`.
+- The pattern uses a fixed built-in key, so this hides the subtitle from the eye, not from anyone who knows the
+  format. Do not use it for secrets.
+- `--strength` (> 0) trades sturdiness against visibility; `--crf` (0-51) should stay at or below ~28, because a file
+  compressed harder than the watermark survives cannot be read back. Both need `--robust`.
+- The measurements and the design are in `tools/prototype/`.
 
 Building
 --------

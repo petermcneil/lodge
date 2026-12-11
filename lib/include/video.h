@@ -15,7 +15,9 @@ extern "C" {
 #include <libavutil/log.h>
 }
 
+#include <cmath>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <boost/filesystem.hpp>
 #include <boost/regex.hpp>
@@ -31,8 +33,11 @@ namespace lodge {
      * How the subtitle is hidden in the video.
      *  - lsb:    least-significant bits of I-frame pixels. Large capacity and no visible change, but destroyed by
      *            any lossy re-encode. The output is encoded losslessly.
-     *  - robust: faint keyed spread-spectrum watermark (see watermark.h). Survives lossy re-encoding but carries
-     *            only a few bytes per second, so it suits subtitle-sized payloads on videos of a minute or more.
+     *  - robust: faint spread-spectrum watermark (see watermark.h). Survives lossy x264/x265 re-encoding up to
+     *            about CRF 28 from one copy (about CRF 35 with ~3 repetitions); CRF 40 fails. It only survives
+     *            re-encodes at the original resolution and frame rate (scaling/cropping breaks it, trimming the
+     *            ends is fine). Capacity is about 100 bits/s before error correction, so it suits subtitle-sized
+     *            payloads on videos of at least ~15 s.
      */
     enum class steg_method {
         lsb,
@@ -145,11 +150,24 @@ namespace lodge {
         /** Choose the steganography method for write_subtitle_file() (default: lsb). */
         void set_method(steg_method m) { method = m; }
 
-        /** Robust method only: RMS amplitude of the watermark in luma levels (default 2.0; higher = sturdier but more visible). */
-        void set_strength(float s) { wm_params.strength = s; }
+        /**
+         * Robust method only: RMS amplitude of the watermark in luma levels (default 2.0; higher = sturdier but more
+         * visible). @throws std::invalid_argument unless finite and > 0.
+         */
+        void set_strength(float s) {
+            if (!std::isfinite(s) || s <= 0.0f) throw std::invalid_argument("strength must be a finite number greater than 0");
+            wm_params.strength = s;
+        }
 
-        /** Robust method only: x264 CRF of the output video (default 18). The lsb method always writes losslessly. */
-        void set_crf(int crf) { robust_crf = crf; }
+        /**
+         * Robust method only: x264/x265 CRF of the output video (default 18). Keep it at or below ~28: a watermarked
+         * file that is already compressed harder than the watermark can survive cannot be read back. The lsb method
+         * always writes losslessly. @throws std::invalid_argument outside 0..51.
+         */
+        void set_crf(int crf) {
+            if (crf < 0 || crf > 51) throw std::invalid_argument("crf must be between 0 and 51");
+            robust_crf = crf;
+        }
 
         /**
          * Decode a subtitle embedded with the robust method. Decodes every video frame, so it is much slower than

@@ -9,7 +9,7 @@ from reedsolo import RSCodec, ReedSolomonError
 W, H = 1280, 720
 SEG, M, KEY, NSYM, BLK = 16, 64, 12345, 48, 255
 fs = W * H * 3 // 2
-NPROC = int(os.environ.get("NPROC", os.cpu_count()))
+NPROC = int(os.environ.get("NPROC", os.cpu_count() or 1))
 G = {}
 SYNC = np.random.default_rng(99).integers(0, 2, 64).astype(np.float32) * 2 - 1
 _GEN = np.random.default_rng(7).integers(0, 2, (16, 64))     # [64,16] random linear code for the header
@@ -79,7 +79,9 @@ def build_cycle(payload, il):
     body = zlib.compress(payload, 9)
     raw = b"LG" + struct.pack(">II", len(body), zlib.crc32(body)) + body
     cw = rs_stream(raw, il)
-    n = len(cw); assert n < 32768
+    n = len(cw)
+    if n >= 32768:
+        raise ValueError("payload too large: the stream length must fit in 15 bits")
     K = -(-n // 8)
     data = bits_of(cw + bytes(K * 8 - n)).reshape(K, M)
     return np.vstack([SYNC[None], hdr_bits(n | (il << 15))[None], data]), n
@@ -175,7 +177,7 @@ def try_candidate(p0, soft, S, truth, erasure):
     st["min_copies"] = int(cnt[2:].min())
     if cnt[2:].min() == 0:
         st["why"] = "missing slots"; return st
-    if truth is not None:
+    if truth is not None and acc[2:].shape == truth[2:].shape:   # a false header candidate may differ in length
         st["raw_ber"] = float(((acc[2:] > 0) != (truth[2:] > 0)).mean() * 100)
     stream = bytes_of(acc[2:])[:n]
     rel = np.abs(acc[2:]).reshape(K, 8, 8).mean(2).reshape(-1)[:n]   # per-byte reliability
@@ -198,10 +200,16 @@ def try_candidate(p0, soft, S, truth, erasure):
     st["rs_fixed"], st["erased"] = fixed, erased
     if msg[:2] != b"LG":
         st["why"] = "bad magic"; return st
+    if len(msg) < 10:
+        st["why"] = "short payload"; return st
     L, crc = struct.unpack(">II", msg[2:10]); body = msg[10:10 + L]
-    if zlib.crc32(body) != crc:
+    if len(body) != L or zlib.crc32(body) != crc:
         st["why"] = "payload crc"; return st
-    st["ok"] = True; st["payload"] = zlib.decompress(body)
+    try:
+        st["payload"] = zlib.decompress(body)
+    except zlib.error:
+        st["why"] = "payload decompression failed"; return st
+    st["ok"] = True
     return st
 
 
@@ -237,7 +245,10 @@ def decode(o, zs, weighted, truth=None, erasure=True):
 
 # ------------------------------------------------------------ harness
 def run(cmd, inp=None):
-    return subprocess.run(cmd, input=inp, capture_output=True, check=True).stdout
+    r = subprocess.run(cmd, input=inp, capture_output=True)
+    if r.returncode:
+        sys.exit(f"{cmd[0]} failed (exit {r.returncode}): {r.stderr.decode(errors='replace')[-600:]}")
+    return r.stdout
 
 
 def through(frames, crf):
